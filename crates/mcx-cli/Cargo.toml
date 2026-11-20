@@ -1,0 +1,22 @@
+[package]
+name = "mcx-cli"
+description = "mcx — Minecraft Java launcher with a CLI and a TUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mcx"
+path = "src/main.rs"
+
+[dependencies]
+mcx-core = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+clap = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+color-eyre = { workspace = true }
+serde_json = { workspace = true }
+unicode-width = "0.2"

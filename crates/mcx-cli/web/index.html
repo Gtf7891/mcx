@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mcx · Minecraft 启动器</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand">
+        <div class="logo">m</div>
+        <div>
+          <div class="brand-name">mcx</div>
+          <div class="brand-sub">Minecraft 启动器</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-tab="launch"><span class="nav-icon">▶</span>启动</button>
+        <button class="nav-item" data-tab="download"><span class="nav-icon">↓</span>下载</button>
+        <button class="nav-item" data-tab="settings"><span class="nav-icon">⚙</span>设置</button>
+      </nav>
+
+      <div class="rail-foot">
+        <div class="pill" id="rail-game"><i class="dot"></i><span>就绪</span></div>
+        <div class="rail-home" id="rail-home" title="">数据目录</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">启动</h1>
+          <p id="page-sub">选一个实例，按开始游戏</p>
+        </div>
+        <div class="topbar-right">
+          <div class="job" id="job" hidden><span class="spinner"></span><span id="job-text"></span></div>
+          <div class="chip" id="version-chip">v0.1.0</div>
+        </div>
+      </header>
+
+      <!-- ---------------------------------------------------------- 启动 -->
+      <section class="view active" id="view-launch">
+        <div class="launch-grid">
+          <div class="panel list-panel">
+            <div class="panel-head">
+              <h2>实例</h2>
+              <span class="muted" id="instance-count">0 个</span>
+            </div>
+            <div class="instance-list" id="instance-list"></div>
+            <button class="ghost wide" id="new-instance">＋ 新建实例</button>
+          </div>
+
+          <div class="right-col">
+            <div class="panel detail-panel" id="detail-panel"></div>
+            <div class="panel log-panel">
+              <div class="panel-head">
+                <h2>运行日志</h2>
+                <div class="row gap">
+                  <button class="ghost mini" id="log-clear">清屏</button>
+                  <button class="ghost mini" id="log-bottom">回到底部</button>
+                </div>
+              </div>
+              <pre class="log" id="log"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------- 下载 -->
+      <section class="view" id="view-download">
+        <div class="download-grid">
+          <aside class="panel cat-panel">
+            <div class="cat-list" id="cat-list"></div>
+            <div class="cat-note" id="cat-note"></div>
+          </aside>
+
+          <div class="browser">
+            <div class="searchbar">
+              <span class="search-icon">⌕</span>
+              <input id="search" type="search" placeholder="搜索 Modrinth 上的模组、整合包、光影…" autocomplete="off" />
+              <button class="primary" id="search-btn">搜索</button>
+            </div>
+            <div class="filter-row" id="filter-row"></div>
+            <div class="results-head">
+              <h2 id="results-title">模组</h2>
+              <div class="row gap">
+                <span class="muted" id="results-count"></span>
+                <label class="switch small" id="translate-wrap" title="把英文简介翻成中文">
+                  <input type="checkbox" id="translate-toggle" />
+                  <span class="track"><span class="knob"></span></span>
+                  <span class="switch-label">翻译</span>
+                </label>
+              </div>
+            </div>
+            <div class="results" id="results"></div>
+            <div class="empty" id="results-empty" hidden>这一分类暂时没有内容</div>
+          </div>
+
+          <aside class="drawer" id="drawer" hidden></aside>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------- 设置 -->
+      <section class="view" id="view-settings">
+        <div class="settings-wrap" id="settings"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal" id="modal"></div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

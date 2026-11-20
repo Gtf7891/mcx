@@ -1,0 +1,21 @@
+[package]
+name = "mcx-core"
+description = "Launcher core for Minecraft Java Edition: versions, libraries, assets, Java runtimes, instances."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+sha1 = { workspace = true }
+futures = { workspace = true }
+zip = { workspace = true }
+md5 = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_Foundation"] }

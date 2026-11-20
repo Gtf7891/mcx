@@ -1,0 +1,6 @@
+/target
+/.mcx-test
+*.part
+/target-alt
+/*.exe
+*.log

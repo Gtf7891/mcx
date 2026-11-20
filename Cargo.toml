@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/mcx-core", "crates/mcx-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT"
+
+[workspace.dependencies]
+mcx-core = { path = "crates/mcx-core" }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "sync", "time", "io-util", "net"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "webpki-roots", "http2", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha1 = "0.11"
+futures = "0.3"
+zip = "9"
+
+clap = { version = "4", features = ["derive", "env"] }
+ratatui = "0.30"
+crossterm = "0.29"
+color-eyre = "0.6"
+
+# 注意：不启用 panic = "abort"。
+# 启动器需要 Drop 清理子进程与临时文件，abort 会让 panic 时跳过析构，留下孤儿游戏进程。
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
