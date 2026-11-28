@@ -33,6 +33,9 @@ pub struct Config {
     /// 下载源：auto（官方优先，失败切镜像）/ official / mirror。
     #[serde(default)]
     pub source: crate::mirrors::SourceMode,
+    /// 微软登录用的客户端 ID；留空用内置的公开 ID。
+    #[serde(default)]
+    pub ms_client_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,6 +93,7 @@ impl Default for Config {
             translate_model: None,
             animation: true,
             source: crate::mirrors::SourceMode::Auto,
+            ms_client_id: None,
         }
     }
 }
@@ -146,6 +150,14 @@ impl Config {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "qwen2.5:0.5b".to_string())
+    }
+
+    pub fn ms_client_id(&self) -> String {
+        self.ms_client_id
+            .as_ref()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| crate::auth::DEFAULT_CLIENT_ID.to_string())
     }
 }
 

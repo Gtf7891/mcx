@@ -31,7 +31,7 @@ pub fn list(game_dir: &Path) -> Vec<SaveEntry> {
             path,
         });
     }
-    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out.sort_by_key(|a| std::cmp::Reverse(a.modified));
     out
 }
 

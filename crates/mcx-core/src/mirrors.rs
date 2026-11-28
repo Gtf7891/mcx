@@ -65,12 +65,15 @@ pub fn mode() -> SourceMode {
 
 /// 把官方 URL 映射到 BMCLAPI；不是已知站点就返回 `None`。
 pub fn mirror_for(url: &str) -> Option<String> {
-    let map: [(&str, &str); 5] = [
+    let map: [(&str, &str); 8] = [
         ("https://piston-meta.mojang.com", ""),
+        ("https://piston-data.mojang.com", ""),
         ("https://launchermeta.mojang.com", ""),
         ("https://launcher.mojang.com", ""),
         ("https://resources.download.minecraft.net", "/assets"),
         ("https://libraries.minecraft.net", "/maven"),
+        ("https://maven.minecraftforge.net", "/maven"),
+        ("https://maven.neoforged.net/releases", "/maven"),
     ];
     for (official, suffix) in map {
         if let Some(rest) = url.strip_prefix(official) {
@@ -129,6 +132,11 @@ mod tests {
         assert_eq!(
             mirror_for("https://resources.download.minecraft.net/ab/abcd").as_deref(),
             Some("https://bmclapi2.bangbang93.com/assets/ab/abcd")
+        );
+        assert_eq!(
+            mirror_for("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")
+                .as_deref(),
+            Some("https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml")
         );
         assert!(mirror_for("https://cdn.modrinth.com/x").is_none());
     }

@@ -31,7 +31,10 @@ pub enum Command {
         command: InstanceCommand,
     },
     /// 列出本机 Java 运行时
-    Java,
+    Java {
+        #[command(subcommand)]
+        command: Option<JavaCommand>,
+    },
     /// 下载游戏版本、模组、资源包、光影、数据包、整合包
     Download {
         #[command(subcommand)]
@@ -49,6 +52,14 @@ pub enum Command {
     },
     /// 打开全屏终端界面
     Tui,
+    /// 用微软账号登录（正版）
+    Login {
+        /// 自定义 Azure 客户端 ID（一般不用填）
+        #[arg(long)]
+        client_id: Option<String>,
+    },
+    /// 退出微软账号，回到离线模式
+    Logout,
     /// 打开图形界面（本地网页窗口，和命令行共用配置）
     Gui {
         /// 端口，占用时自动往后找
@@ -255,6 +266,23 @@ pub enum ConfigCommand {
         /// 下载源：auto（官方优先，失败切镜像）/ official / mirror
         #[arg(long)]
         source: Option<String>,
+        /// 微软登录客户端 ID（一般不用改）
+        #[arg(long)]
+        ms_client_id: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum JavaCommand {
+    /// 列出探测到的 Java
+    List,
+    /// 下载 Mojang 托管的 Java 运行时
+    Install {
+        /// 组件名，例如 java-runtime-delta；留空按大版本自动选
+        component: Option<String>,
+        /// 需要的大版本，例如 21
+        #[arg(long, default_value_t = 21)]
+        major: u32,
     },
 }
 
@@ -267,7 +295,7 @@ pub enum InstanceCommand {
         /// Minecraft 版本，例如 1.21.8
         #[arg(long = "mc", value_name = "版本")]
         mc: String,
-        /// 加载器：vanilla / fabric / quilt（默认 vanilla）
+        /// 加载器：vanilla / fabric / quilt / forge / neoforge（默认 vanilla）
         #[arg(long, default_value = "vanilla", hide_default_value = true)]
         loader: String,
         /// 加载器版本（默认最新）
@@ -342,5 +370,8 @@ pub enum InstanceCommand {
         /// 以 JSON 输出启动计划
         #[arg(long)]
         json: bool,
+        /// 强制离线模式（即使已登录微软账号）
+        #[arg(long)]
+        offline: bool,
     },
 }

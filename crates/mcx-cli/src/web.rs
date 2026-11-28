@@ -382,6 +382,7 @@ async fn route(request: &Request, shared: &Arc<Shared>) -> Response {
         ("POST", "/api/world/import") => Response::json(world_import(shared, request)),
         ("POST", "/api/world/export") => Response::json(world_export(shared, request)),
         ("POST", "/api/instance/delete") => Response::json(delete_instance(shared, request)),
+        ("POST", "/api/instance/config") => Response::json(instance_config(shared, request)),
         ("GET", path) if path.starts_with("/api/") => Response::err("没有这个接口"),
         _ => Response {
             status: 404,
@@ -441,10 +442,18 @@ fn state(shared: &Arc<Shared>) -> Value {
     let job = shared.job.lock().ok().and_then(|job| job.clone());
     let auto = config::auto_memory();
     let mb = |value: &str| config::parse_memory_mb(value).unwrap_or(0);
+    let account = mcx_core::auth::saved(&shared.dirs).map(|account| {
+        json!({
+            "name": account.name,
+            "uuid": account.uuid,
+            "online": !account.is_offline(),
+        })
+    });
 
     json!({
         "version": mcx_core::LAUNCHER_VERSION,
         "home": shared.dirs.root.display().to_string(),
+        "account": account,
         "instances": instances,
         "game": game,
         "job": job,
@@ -626,9 +635,12 @@ fn launch_instance(shared: &Arc<Shared>, request: &Request) -> Value {
     let shared = shared.clone();
     tokio::spawn(async move {
         shared.log(format!("正在启动「{name}」…"));
+        let auth = mcx_core::auth::current(&shared.dirs, &shared.http)
+            .await
+            .unwrap_or_else(|| AuthSession::offline(&player));
         let request = LaunchRequest {
             instance: instance.clone(),
-            auth: AuthSession::offline(&player),
+            auth,
             java,
             memory,
             game_args: Vec::new(),
@@ -1112,6 +1124,51 @@ fn world_export(shared: &Arc<Shared>, request: &Request) -> Value {
         }
     });
     json!({ "ok": true })
+}
+
+fn instance_config(shared: &Arc<Shared>, request: &Request) -> Value {
+    let body = request.json();
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let mut instance = match shared.store.find(id) {
+        Ok(instance) => instance,
+        Err(err) => return fail(err.to_string()),
+    };
+    if let Some(value) = body.get("auto_memory").and_then(Value::as_bool) {
+        instance.auto_memory = value;
+    }
+    if let Some(mb) = body.get("memory_max_mb").and_then(Value::as_u64) {
+        instance.memory.max = config::mb_to_jvm(mb.min(1 << 20) as u32);
+        instance.auto_memory = false;
+    }
+    if let Some(mb) = body.get("memory_min_mb").and_then(Value::as_u64) {
+        instance.memory.min = config::mb_to_jvm(mb.min(1 << 20) as u32);
+        instance.auto_memory = false;
+    }
+    if let Some(value) = body.get("java").and_then(Value::as_str) {
+        instance.java_override = if value.trim().is_empty() || value == "auto" {
+            None
+        } else {
+            Some(value.into())
+        };
+    }
+    if let Some(value) = body.get("player").and_then(Value::as_str) {
+        instance.player = if value.trim().is_empty() {
+            None
+        } else {
+            Some(value.trim().to_string())
+        };
+    }
+    if let Some(value) = body.get("isolated").and_then(Value::as_bool) {
+        instance.isolated = value;
+        let _ = std::fs::create_dir_all(shared.store.game_dir(&instance));
+    }
+    match shared.store.save(&instance) {
+        Ok(()) => {
+            shared.log(format!("已更新实例「{}」的设置", instance.name));
+            json!({ "ok": true })
+        }
+        Err(err) => fail(err.to_string()),
+    }
 }
 
 fn delete_instance(shared: &Arc<Shared>, request: &Request) -> Value {

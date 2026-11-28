@@ -60,15 +60,14 @@ pub fn resolve_game(dependencies: &HashMap<String, String>) -> Result<(String, O
         .cloned()
         .ok_or_else(|| Error::msg("整合包没有声明 Minecraft 版本"))?;
 
-    if dependencies.contains_key("forge") || dependencies.contains_key("neoforge") {
-        return Err(Error::Unsupported(
-            "这个整合包需要 Forge / NeoForge，目前还不支持".to_string(),
-        ));
-    }
     let loader = if let Some(build) = dependencies.get("fabric-loader") {
         Some(LoaderSpec::new(LoaderKind::Fabric, build.clone()))
     } else if let Some(build) = dependencies.get("quilt-loader") {
         Some(LoaderSpec::new(LoaderKind::Quilt, build.clone()))
+    } else if let Some(build) = dependencies.get("forge") {
+        Some(LoaderSpec::new(LoaderKind::Forge, build.clone()))
+    } else if let Some(build) = dependencies.get("neoforge") {
+        Some(LoaderSpec::new(LoaderKind::NeoForge, build.clone()))
     } else {
         None
     };
@@ -285,11 +284,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_forge_pack() {
+    fn resolves_forge_pack() {
         let mut deps = HashMap::new();
         deps.insert("minecraft".to_string(), "1.20.1".to_string());
         deps.insert("forge".to_string(), "47.2.0".to_string());
-        assert!(matches!(resolve_game(&deps), Err(Error::Unsupported(_))));
+        let (mc, loader) = resolve_game(&deps).unwrap();
+        assert_eq!(mc, "1.20.1");
+        assert_eq!(loader.unwrap().kind, LoaderKind::Forge);
     }
 
     #[test]

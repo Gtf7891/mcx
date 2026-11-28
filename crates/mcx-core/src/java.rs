@@ -188,7 +188,7 @@ fn extract_quoted_version(text: &str) -> Option<String> {
 pub fn major_from_version(version: &str) -> Option<u32> {
     // 1.8.0_401 -> 8 ; 21.0.5 -> 21 ; 17-ea -> 17
     let cleaned = version.trim_start_matches(|c: char| !c.is_ascii_digit());
-    let mut parts = cleaned.split(|c: char| c == '.' || c == '-' || c == '_' || c == '+');
+    let mut parts = cleaned.split(['.', '-', '_', '+']);
     let first: u32 = parts.next()?.parse().ok()?;
     if first == 1 {
         parts.next()?.parse().ok()

@@ -127,7 +127,6 @@ impl Downloader {
             let done = done.clone();
             let skipped = skipped.clone();
             let bytes = bytes.clone();
-            let total = total;
             async move {
                 let size = task.size;
                 let outcome = match download_one(&http, &task, &bytes).await {
@@ -261,7 +260,7 @@ async fn fetch(
     progress: &AtomicU64,
 ) -> Result<Outcome> {
     ensure_parent(&task.dest)?;
-    let tmp = task.dest.with_extension("part");
+    let tmp = part_path(&task.dest);
 
     // 上次断掉的 .part 接着下（Range），慢盘 / 大文件不用从头再来。
     let mut existing = tokio::fs::metadata(&tmp)
@@ -273,9 +272,14 @@ async fn fetch(
     if existing > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
-    let response = request.send().await?.error_for_status()?;
+    let response = request.send().await?;
 
-    // 服务器不认 Range 就从头写。
+    // 服务器不认 Range 就从头写；416 说明 .part 已经不可续，也删掉重来。
+    if existing > 0 && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(Error::msg("续传位置无效，已重新开始"));
+    }
+    let response = response.error_for_status()?;
     if existing > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
         existing = 0;
         let _ = tokio::fs::remove_file(&tmp).await;
@@ -344,9 +348,28 @@ async fn fetch(
     Ok(Outcome::Fetched)
 }
 
+/// 断点续传的临时文件：保留完整文件名，只加 `.part`。
+/// `with_extension` 会让 java.exe / java.dll 都变成 java.part。
+pub fn part_path(dest: &Path) -> PathBuf {
+    let name = dest
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "download".to_string());
+    dest.with_file_name(format!("{name}.part"))
+}
+
 pub async fn file_sha1(path: &Path) -> Result<String> {
-    let bytes = tokio::fs::read(path).await?;
-    Ok(hex_sha1(&bytes))
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha1::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex_digest(&hasher.finalize()))
 }
 
 pub fn hex_sha1(bytes: &[u8]) -> String {
@@ -395,5 +418,17 @@ mod tests {
     fn object_layout() {
         let p = object_path(Path::new("objects"), "abcdef1234");
         assert!(p.ends_with("objects/ab/abcdef1234"));
+    }
+
+    #[test]
+    fn part_file_keeps_full_name() {
+        assert_eq!(
+            part_path(Path::new("C:/rt/bin/java.exe")),
+            Path::new("C:/rt/bin/java.exe.part")
+        );
+        assert_ne!(
+            part_path(Path::new("C:/rt/bin/java.exe")),
+            part_path(Path::new("C:/rt/bin/java.dll"))
+        );
     }
 }

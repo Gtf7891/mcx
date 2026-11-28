@@ -11,6 +11,7 @@ pub struct ResolvedVersion {
     pub main_class: String,
     pub asset_index: Option<mojang::AssetIndexRef>,
     pub java_major: Option<u32>,
+    pub java_component: Option<String>,
     pub libraries: Vec<mojang::Library>,
     pub jvm_args: Vec<Argument>,
     pub game_args: Vec<Argument>,
@@ -102,6 +103,10 @@ pub async fn resolve(dirs: &DataDirs, http: &reqwest::Client, id: &str) -> Resul
         .ok_or_else(|| crate::Error::msg(format!("版本「{id}」没有 mainClass")))?;
     let asset_index = chain.iter().find_map(|j| j.asset_index.clone());
     let java_major = chain.iter().find_map(|j| j.java_version.as_ref().map(|v| v.major_version));
+    let java_component = chain
+        .iter()
+        .find_map(|j| j.java_version.as_ref().map(|v| v.component.clone()))
+        .filter(|component| !component.is_empty());
     let minecraft_arguments = chain.iter().find_map(|j| j.minecraft_arguments.clone());
     let logging = chain
         .iter()
@@ -131,6 +136,7 @@ pub async fn resolve(dirs: &DataDirs, http: &reqwest::Client, id: &str) -> Resul
         main_class,
         asset_index,
         java_major,
+        java_component,
         libraries: merged.into_iter().map(|(_, lib)| lib).collect(),
         jvm_args,
         game_args,

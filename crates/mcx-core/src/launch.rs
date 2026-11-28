@@ -82,7 +82,19 @@ where
 
     // 3. Pick a runtime. javaVersion.majorVersion in the version JSON is the
     //    authoritative requirement; no hand-maintained mapping table needed.
-    let java = java::select(dirs, resolved.java_major, request.java.as_deref()).await?;
+    let java = if request.dry_run {
+        java::select(dirs, resolved.java_major, request.java.as_deref()).await?
+    } else {
+        crate::runtime::select_or_install(
+            dirs,
+            http,
+            resolved.java_major,
+            resolved.java_component.as_deref(),
+            request.java.as_deref(),
+            &mut log,
+        )
+        .await?
+    };
     if let Some(required) = resolved.java_major {
         if java.major < required {
             log(format!(
@@ -115,7 +127,16 @@ where
             }
         }
     }
-    classpath_paths.push(client_jar);
+    // Forge / NeoForge 自己从 libraryDirectory 里找 client-srg / client-extra，
+    // 再把原版 jar 塞进 classpath 会多出一个自动模块，触发包冲突。
+    // 老版本 Forge（非 bootstraplauncher）仍按原版方式启动。
+    let bootstrapped = matches!(
+        instance.loader_kind(),
+        LoaderKind::Forge | LoaderKind::NeoForge
+    ) && resolved.main_class.contains("bootstraplauncher");
+    if !bootstrapped {
+        classpath_paths.push(client_jar);
+    }
 
     // Log4j configuration declared by the version (argument contains ${path}).
     let logging_path = resolved.logging.as_ref().map(|logging| {
@@ -174,21 +195,19 @@ where
     }
 
     // 5. Download everything except assets in one pool.
-    if !request.dry_run {
-        if !tasks.is_empty() {
-            log(format!("正在下载 {} 个文件", tasks.len()));
-            let downloader = Downloader::new(http.clone(), 8);
-            let mut last_pct = -10.0f32;
-            downloader
-                .run(tasks, |progress: &Progress| {
-                    let pct = progress.percent();
-                    if progress.done_files >= progress.total_files || pct - last_pct >= 5.0 {
-                        last_pct = pct;
-                        log(format!("  {}", progress));
-                    }
-                })
-                .await?;
-        }
+    if !request.dry_run && !tasks.is_empty() {
+        log(format!("正在下载 {} 个文件", tasks.len()));
+        let downloader = Downloader::new(http.clone(), 8);
+        let mut last_pct = -10.0f32;
+        downloader
+            .run(tasks, |progress: &Progress| {
+                let pct = progress.percent();
+                if progress.done_files >= progress.total_files || pct - last_pct >= 5.0 {
+                    last_pct = pct;
+                    log(format!("  {}", progress));
+                }
+            })
+            .await?;
     }
 
     // 5.5 原版日志配置把 stdout 写成 XML（官方启动器会解析），终端里没法看。
@@ -431,7 +450,8 @@ fn uses_split_natives(args: &[mojang::Argument]) -> bool {
     })
 }
 
-fn extract_jar(jar: &Path, dest: &Path, exclude: &[String]) -> Result<()> {    let file = std::fs::File::open(jar)?;
+fn extract_jar(jar: &Path, dest: &Path, exclude: &[String]) -> Result<()> {
+    let file = std::fs::File::open(jar)?;
     let mut archive = zip::ZipArchive::new(file)?;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;

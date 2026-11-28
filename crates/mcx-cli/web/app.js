@@ -227,6 +227,9 @@ function renderDetail() {
   const launchBtn = el('button', 'primary', live ? '正在运行' : '开始游戏');
   launchBtn.disabled = live;
   launchBtn.addEventListener('click', () => launch(instance.id));
+  const settingsBtn = el('button', 'ghost', '实例设置');
+  settingsBtn.addEventListener('click', () => openInstanceSettings(instance));
+  actions.appendChild(settingsBtn);
   actions.appendChild(launchBtn);
   head.appendChild(actions);
   panel.appendChild(head);
@@ -290,6 +293,114 @@ async function launch(id) {
   } catch (error) {
     toast(error.message, 'bad');
   }
+}
+
+function parseMb(text) {
+  const match = /^(\d+(?:\.\d+)?)\s*([gGmM]?)$/.exec(String(text).trim());
+  if (!match) return null;
+  return Math.round(Number(match[1]) * (/g/i.test(match[2]) ? 1024 : 1));
+}
+
+function openInstanceSettings(instance) {
+  const backdrop = $('modal-backdrop');
+  const modal = $('modal');
+  modal.replaceChildren();
+  backdrop.hidden = false;
+
+  modal.appendChild(el('h3', '', `实例设置 · ${instance.name}`));
+  modal.appendChild(el('div', 'sub', `${instance.mc_version} · ${instance.loader}`));
+
+  let auto = instance.auto_memory;
+  const autoField = el('div', 'field');
+  autoField.appendChild(el('label', '', '内存'));
+  const autoRow = el('div', 'row gap');
+  autoRow.appendChild(el('span', '', '自动（跟随全局设置）'));
+  autoRow.appendChild(toggle(auto, (checked) => {
+    auto = checked;
+    maxInput.disabled = checked;
+    minInput.disabled = checked;
+  }));
+  autoField.appendChild(autoRow);
+  modal.appendChild(autoField);
+
+  const memoryField = (label, value) => {
+    const field = el('div', 'field');
+    field.appendChild(el('label', '', label));
+    const input = el('input');
+    input.type = 'text';
+    input.value = value;
+    input.disabled = auto;
+    field.appendChild(input);
+    modal.appendChild(field);
+    return input;
+  };
+  const maxInput = memoryField('上限（如 8G）', instance.memory.max);
+  const minInput = memoryField('下限（如 2G）', instance.memory.min);
+
+  const javaField = el('div', 'field');
+  javaField.appendChild(el('label', '', 'Java 路径（留空 = 自动）'));
+  const javaInput = el('input');
+  javaInput.type = 'text';
+  javaInput.value = instance.java || '';
+  javaInput.placeholder = '自动按版本要求挑选';
+  javaField.appendChild(javaInput);
+  modal.appendChild(javaField);
+
+  const playerField = el('div', 'field');
+  playerField.appendChild(el('label', '', '本实例玩家名（留空 = 全局）'));
+  const playerInput = el('input');
+  playerInput.type = 'text';
+  playerInput.maxLength = 16;
+  playerInput.value = instance.player || '';
+  playerInput.placeholder = S.state.config.player || 'Player';
+  playerField.appendChild(playerInput);
+  modal.appendChild(playerField);
+
+  let isolated = instance.isolated;
+  const isolatedField = el('div', 'field');
+  isolatedField.appendChild(el('label', '', '游戏目录'));
+  const isolatedRow = el('div', 'row gap');
+  isolatedRow.appendChild(el('span', '', '与其他实例分开管理'));
+  isolatedRow.appendChild(toggle(isolated, (checked) => { isolated = checked; }));
+  isolatedField.appendChild(isolatedRow);
+  modal.appendChild(isolatedField);
+
+  modal.appendChild(el('div', 'hint', '改完立即写入 instance.json；目录切换不会自动搬移旧存档。'));
+
+  const foot = el('div', 'drawer-foot');
+  const cancel = el('button', 'ghost', '取消');
+  cancel.addEventListener('click', () => { backdrop.hidden = true; });
+  const save = el('button', 'primary', '保存');
+  save.addEventListener('click', async () => {
+    const body = {
+      id: instance.id,
+      auto_memory: auto,
+      java: javaInput.value.trim(),
+      player: playerInput.value.trim(),
+      isolated,
+    };
+    if (!auto) {
+      const max = parseMb(maxInput.value);
+      const min = parseMb(minInput.value);
+      if (!max || !min) return toast('内存格式不对，试试 8G / 6144M', 'bad');
+      if (min > max) return toast('下限不能大于上限', 'bad');
+      body.memory_max_mb = max;
+      body.memory_min_mb = min;
+    }
+    save.disabled = true;
+    try {
+      await post('/api/instance/config', body);
+      backdrop.hidden = true;
+      toast('实例设置已保存', 'ok');
+      refreshState();
+    } catch (error) {
+      toast(error.message, 'bad');
+      save.disabled = false;
+    }
+  });
+  foot.appendChild(cancel);
+  foot.appendChild(save);
+  modal.appendChild(foot);
 }
 
 $('new-instance').addEventListener('click', () => {
@@ -820,7 +931,7 @@ function openVersionModal(version) {
   loaderField.appendChild(el('label', '', '加载器'));
   const seg = el('div', 'seg');
   let loader = 'vanilla';
-  for (const [id, label] of [['vanilla', '原版'], ['fabric', 'Fabric'], ['quilt', 'Quilt']]) {
+  for (const [id, label] of [['vanilla', '原版'], ['fabric', 'Fabric'], ['quilt', 'Quilt'], ['forge', 'Forge'], ['neoforge', 'NeoForge']]) {
     const button = el('button', id === loader ? 'active' : '', label);
     button.addEventListener('click', () => {
       loader = id;

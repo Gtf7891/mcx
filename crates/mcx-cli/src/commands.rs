@@ -3,7 +3,7 @@ use crate::cli::{
 };
 use crate::tui;
 use color_eyre::eyre::{eyre, Context};
-use mcx_core::auth::AuthSession;
+use mcx_core::auth::{self, AuthSession};
 use mcx_core::config::{self, Config, TranslateMode};
 use crate::web;
 use mcx_core::instance::{Instance, InstanceStore, LoaderKind, LoaderSpec, MemoryConfig};
@@ -269,6 +269,7 @@ pub async fn run(
                 memory,
                 dry_run,
                 json,
+                offline,
             } => {
                 let instance = store.find(&name)?;
                 let config = Config::load(&dirs.root);
@@ -287,9 +288,16 @@ pub async fn run(
                 let java = java
                     .or_else(|| instance.java_override.clone())
                     .or_else(|| config.java.clone());
+                let auth = if offline {
+                    AuthSession::offline(&player_name)
+                } else {
+                    auth::current(&dirs, &http)
+                        .await
+                        .unwrap_or_else(|| AuthSession::offline(&player_name))
+                };
                 let request = LaunchRequest {
                     instance,
-                    auth: AuthSession::offline(&player_name),
+                    auth,
                     java,
                     memory: Some(memory_config),
                     game_args: Vec::new(),
@@ -644,23 +652,36 @@ pub async fn run(
             }
         },
 
-        Command::Java => {
-            let runtimes = mcx_core::java::detect_all(&dirs).await;
-            if runtimes.is_empty() {
-                println!("没有找到 Java 运行时");
-                println!("提示：安装一个 JDK，或启动时用 --java 指定路径");
-                return Ok(());
+        Command::Java { command } => match command {
+            None | Some(crate::cli::JavaCommand::List) => {
+                let runtimes = mcx_core::java::detect_all(&dirs).await;
+                if runtimes.is_empty() {
+                    println!("没有找到 Java 运行时");
+                    println!("可以运行 mcx java install 下载一个，或用 --java 指定路径");
+                    return Ok(());
+                }
+                println!("{:<6} {:<16} {}", "主版本", "版本号", "路径");
+                for runtime in runtimes {
+                    println!(
+                        "{:<6} {:<16} {}",
+                        runtime.major,
+                        runtime.version,
+                        runtime.path.display()
+                    );
+                }
             }
-            println!("{:<6} {:<16} {}", "主版本", "版本号", "路径");
-            for runtime in runtimes {
-                println!(
-                    "{:<6} {:<16} {}",
-                    runtime.major,
-                    runtime.version,
-                    runtime.path.display()
-                );
+            Some(crate::cli::JavaCommand::Install { component, major }) => {
+                let info = mcx_core::runtime::ensure(
+                    &dirs,
+                    &http,
+                    major,
+                    component.as_deref(),
+                    |line| println!("{line}"),
+                )
+                .await?;
+                println!("已就绪：Java {}（{}）", info.major, info.path.display());
             }
-        }
+        },
 
         Command::Config { command } => match command {
             ConfigCommand::Show { json } => {
@@ -726,6 +747,7 @@ pub async fn run(
                 translate_model,
                 animation,
                 source,
+                ms_client_id,
             } => {
                 let mut config = Config::load(&dirs.root);
                 if let Some(raw) = auto_memory {
@@ -776,6 +798,13 @@ pub async fn run(
                 if let Some(raw) = source {
                     config.source = mirrors::SourceMode::parse(&raw)?;
                 }
+                if let Some(value) = ms_client_id {
+                    config.ms_client_id = if value.trim().is_empty() {
+                        None
+                    } else {
+                        Some(value)
+                    };
+                }
                 config.save(&dirs.root)?;
                 mirrors::set_mode(config.source);
                 mcx_core::translate::configure(
@@ -798,6 +827,19 @@ pub async fn run(
                 println!("  动画　　{}", if config.animation { "开" } else { "关" });
             }
         },
+
+        Command::Login { client_id } => {
+            let config = Config::load(&dirs.root);
+            let client_id = client_id.unwrap_or_else(|| config.ms_client_id());
+            let session = auth::login(&dirs, &http, &client_id, |line| println!("{line}"))
+                .await
+                .context("微软登录失败")?;
+            println!("已登录：{}（{}）", session.name, session.uuid);
+        }
+        Command::Logout => {
+            auth::logout(&dirs)?;
+            println!("已退出微软账号，之后使用离线登录");
+        }
 
         Command::Tui => tui::run(dirs, store, http).await?,
 

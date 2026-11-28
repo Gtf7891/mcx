@@ -6,7 +6,7 @@ use crossterm::{
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use mcx_core::auth::AuthSession;
+use mcx_core::auth::{self, AuthSession};
 use mcx_core::config::{self, Config, TranslateMode};
 use mcx_core::instance::{
     Instance, InstanceStore, LoaderKind, LoaderSpec, MemoryConfig,
@@ -24,7 +24,8 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{
-        Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Wrap,
+        Block, BorderType, Borders, Clear, Gauge, List, ListItem, ListState, Padding, Paragraph,
+        Wrap,
     },
     Frame, Terminal,
 };
@@ -314,6 +315,9 @@ struct App {
     tx: mpsc::UnboundedSender<Msg>,
     config: Config,
     logs: Vec<String>,
+    /// 0 全部 / 1 只看问题 / 2 只看错误。
+    log_filter: u8,
+    account: Option<AuthSession>,
     busy: bool,
     running: bool,
     /// 正在准备/启动（和 usy 分开：搜索、下载也叫 busy，但不该挡住启动）。
@@ -680,7 +684,7 @@ impl App {
                 kind,
             },
         });
-        self.fetch_dialog_versions(&hit.key().to_string(), kind);
+        self.fetch_dialog_versions(hit.key(), kind);
     }
 
     fn open_modpack_dialog(&mut self, hit: Project) {
@@ -697,7 +701,7 @@ impl App {
                 project: hit.key().to_string(),
             },
         });
-        self.fetch_dialog_versions(&hit.key().to_string(), ContentKind::Modpack);
+        self.fetch_dialog_versions(hit.key(), ContentKind::Modpack);
     }
 
     fn open_version_dialog(&mut self, row: VersionSummary) {
@@ -1123,9 +1127,12 @@ impl App {
         };
 
         tokio::spawn(async move {
+            let auth = auth::current(&dirs, &http)
+                .await
+                .unwrap_or_else(|| AuthSession::offline(&player));
             let request = LaunchRequest {
                 instance,
-                auth: AuthSession::offline(&player),
+                auth,
                 java,
                 memory,
                 game_args: Vec::new(),
@@ -1462,6 +1469,7 @@ async fn event_loop(
     let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
     let config = Config::load(&dirs.root);
     mcx_core::mirrors::set_mode(config.source);
+    let account = auth::saved(&dirs);
     let mut app = App {
         dirs,
         store,
@@ -1469,6 +1477,8 @@ async fn event_loop(
         tx,
         config,
         logs: vec!["就绪 · ↑↓ 选实例 · Enter 启动 · ←→ 切换分页".to_string()],
+        log_filter: 0,
+        account: account.clone(),
         busy: false,
         running: false,
         launching: false,
@@ -1501,6 +1511,10 @@ async fn event_loop(
         counts_for: None,
     };
     app.reload();
+    if let Some(account) = &app.account {
+        let kind = if account.is_offline() { "离线" } else { "微软正版" };
+        app.log(format!("已登录：{}（{kind}）", account.name));
+    }
 
     loop {
         while let Ok(msg) = rx.try_recv() {
@@ -1811,6 +1825,14 @@ fn handle_key(app: &mut App, code: KeyCode) {
                     String::new()
                 }
             ));
+        }
+        KeyCode::Char('f') | KeyCode::Char('F') if app.tab == Tab::Launch => {
+            app.log_filter = (app.log_filter + 1) % 3;
+            app.log(match app.log_filter {
+                1 => "日志过滤：只看问题",
+                2 => "日志过滤：只看错误",
+                _ => "日志过滤：显示全部",
+            });
         }
         KeyCode::Char('/') if app.tab == Tab::Download => {
             app.input = Some((InputKind::Search, app.query.clone()));
@@ -2225,46 +2247,95 @@ fn instance_panel(frame: &mut Frame, app: &mut App, area: Rect, rects: &mut Vec<
 }
 
 fn log_panel(frame: &mut Frame, app: &mut App, area: Rect) {
-    let title = if app.running {
-        "实时日志 · 运行中"
-    } else {
-        "实时日志"
+    let filter = match app.log_filter {
+        1 => " · 仅问题",
+        2 => " · 仅错误",
+        _ => "",
     };
-    let block = panel(title);
+    let title = if app.running {
+        format!("实时日志 · 运行中{filter}")
+    } else {
+        format!("实时日志{filter}")
+    };
+    let block = panel(&title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let visible = inner.height as usize;
-    let start = app.logs.len().saturating_sub(visible);
-    let lines: Vec<Line> = app.logs[start..]
+    let severity = |line: &String| -> u8 {
+        if line.contains("错误") || line.contains("失败") {
+            2
+        } else if line.contains("警告") || line.contains("退出") || line.contains("超时") {
+            1
+        } else {
+            0
+        }
+    };
+    let shown: Vec<&String> = app
+        .logs
+        .iter()
+        .filter(|line| severity(line) >= app.log_filter)
+        .collect();
+
+    // 正在下载时，把最后一条 `[#### ] 62%` 变成真正的进度条。
+    let progress = if app.busy || app.launching {
+        app.logs.iter().rev().take(16).find_map(|line| parse_percent(line))
+    } else {
+        None
+    };
+    let (body, gauge_area) = match progress {
+        Some(_) => {
+            let parts =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+            (parts[0], Some(parts[1]))
+        }
+        None => (inner, None),
+    };
+
+    let visible = body.height as usize;
+    let start = shown.len().saturating_sub(visible);
+    let lines: Vec<Line> = shown[start..]
         .iter()
         .map(|line| {
-            let style = if line.starts_with("错误") || line.contains("失败") {
-                Style::default().fg(ERR)
-            } else if line.contains("退出") {
-                Style::default().fg(WARN)
-            } else if line.contains("完成")
-                || line.contains("已就绪")
-                || line.contains("已启动")
-                || line.contains("已导入")
-            {
-                Style::default().fg(OK)
-            } else if line.contains('%') && line.contains('[') {
-                Style::default().fg(ACCENT)
-            } else {
-                Style::default().fg(DIM)
+            let style = match severity(line) {
+                2 => Style::default().fg(ERR),
+                1 => Style::default().fg(WARN),
+                _ if line.contains("完成")
+                    || line.contains("已就绪")
+                    || line.contains("已启动")
+                    || line.contains("已导入") =>
+                {
+                    Style::default().fg(OK)
+                }
+                _ if line.contains('%') && line.contains('[') => Style::default().fg(ACCENT),
+                _ => Style::default().fg(DIM),
             };
             Line::from(vec![
                 Span::styled("› ", Style::default().fg(BAR)),
                 Span::styled(
-                    truncate_width(line, inner.width.saturating_sub(2) as usize),
+                    truncate_width(line, body.width.saturating_sub(2) as usize),
                     style,
                 ),
             ])
         })
         .collect();
 
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines), body);
+    if let (Some(area), Some(pct)) = (gauge_area, progress) {
+        frame.render_widget(
+            Gauge::default()
+                .gauge_style(Style::default().fg(ACCENT).bg(BAR))
+                .ratio((pct / 100.0).clamp(0.0, 1.0) as f64)
+                .label(format!("{pct:.0}%")),
+            area,
+        );
+    }
+}
+
+/// 从 `[####      ] 62% 29/46` 里取出 62。
+fn parse_percent(line: &str) -> Option<f32> {
+    let end = line.rfind('%')?;
+    let start = line[..end].rfind(|c: char| !(c.is_ascii_digit() || c == '.'))? + 1;
+    line[start..end].parse().ok()
 }
 
 fn detail_panel(frame: &mut Frame, app: &mut App, area: Rect, rects: &mut Vec<(Rect, Act)>) {
@@ -2301,10 +2372,16 @@ fn detail_panel(frame: &mut Frame, app: &mut App, area: Rect, rects: &mut Vec<(R
         field("版本", instance.label()),
         field(
             "玩家",
-            instance
-                .player
-                .clone()
-                .or_else(|| app.config.player.clone())
+            app.account
+                .as_ref()
+                .filter(|account| !account.is_offline())
+                .map(|account| format!("{}（微软）", account.name))
+                .or_else(|| {
+                    instance
+                        .player
+                        .clone()
+                        .or_else(|| app.config.player.clone())
+                })
                 .unwrap_or_else(|| "Player".to_string()),
         ),
         field("内存", format!("{} – {}", memory.min, memory.max)),
@@ -2845,7 +2922,7 @@ fn setting_input_overlay(frame: &mut Frame, app: &App) {
         _ => ("输入", String::new()),
     };
     let area = frame.area();
-    let width = area.width.saturating_sub(10).min(56).max(30);
+    let width = area.width.saturating_sub(10).clamp(30, 56);
     let height = 7.min(area.height.saturating_sub(2));
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
@@ -2891,7 +2968,7 @@ fn dialog_overlay(frame: &mut Frame, app: &App) {
         return;
     };
     let area = frame.area();
-    let width = area.width.saturating_sub(8).min(68).max(36);
+    let width = area.width.saturating_sub(8).clamp(36, 68);
     let height = (dialog.fields.len() as u16 + 7).min(area.height.saturating_sub(2));
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + (area.height.saturating_sub(height)) / 2;
@@ -2980,6 +3057,9 @@ fn hints(frame: &mut Frame, app: &App, area: Rect) {
                 sep(),
                 key("S"),
                 Span::raw(" 停止"),
+                sep(),
+                key("F"),
+                Span::raw(" 过滤日志"),
                 sep(),
             ]);
         }
@@ -3183,6 +3263,8 @@ mod tests {
             http: reqwest::Client::new(),
             tx,
             config: Config::default(),
+            log_filter: 0,
+            account: None,
             logs: vec![
                 "就绪 · ↑↓ 选实例 · Enter 启动".to_string(),
                 "正在解析版本 1.21.8".to_string(),

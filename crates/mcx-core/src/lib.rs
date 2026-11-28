@@ -11,6 +11,7 @@ pub mod mojang;
 pub mod modpack;
 pub mod modrinth;
 pub mod paths;
+pub mod runtime;
 pub mod saves;
 pub mod translate;
 pub mod version;
